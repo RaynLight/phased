@@ -1,8 +1,17 @@
 {
   "name": "phased",
-  "version": "0.1.0",
-  "description": "Sequential, gated phase execution — implement large features one phase at a time, each in a fresh subagent, none advancing until build + tests pass.",
-  "author": { "name": "Rayn Light" },
-  "keywords": ["phases", "orchestration", "workflow", "gating", "subagents", "automation"],
+  "version": "0.2.0",
+  "description": "Plan and run dependent changes in fresh Claude Code agents with named acceptance checks, resumable handoffs and per-attempt evidence.",
+  "author": {
+    "name": "Rayn Light"
+  },
+  "keywords": [
+    "phases",
+    "orchestration",
+    "workflow",
+    "gating",
+    "subagents",
+    "automation"
+  ],
   "license": "MIT"
 }

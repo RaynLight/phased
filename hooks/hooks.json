@@ -5,10 +5,11 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/gate.sh --worker-start",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/gate.sh\" --worker-start",
             "timeout": 30
           }
-        ]
+        ],
+        "matcher": ".+"
       }
     ],
     "SubagentStop": [
@@ -16,10 +17,21 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/gate.sh",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/gate.sh\"",
             "timeout": 600
           }
-        ]
+        ],
+        "matcher": "^phased:phase-orchestrator$"
+      },
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/gate.sh\" --worker-stop",
+            "timeout": 30
+          }
+        ],
+        "matcher": ".+"
       }
     ],
     "Stop": [
@@ -27,7 +39,29 @@
         "hooks": [
           {
             "type": "command",
-            "command": "${CLAUDE_PLUGIN_ROOT}/scripts/gate.sh --backstop",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/gate.sh\" --backstop",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "SessionEnd": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/gate.sh\" --pause",
+            "timeout": 30
+          }
+        ]
+      }
+    ],
+    "StopFailure": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "\"${CLAUDE_PLUGIN_ROOT}/scripts/gate.sh\" --pause",
             "timeout": 30
           }
         ]

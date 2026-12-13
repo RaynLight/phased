@@ -1,12 +1,14 @@
 {
   "name": "phased",
   "description": "Sequential, gated phase execution for Claude Code.",
-  "owner": { "name": "Rayn Light" },
+  "owner": {
+    "name": "Rayn Light"
+  },
   "plugins": [
     {
       "name": "phased",
       "source": "./",
-      "description": "Sequential, gated phase execution — one fresh subagent per phase, none advancing until build + tests pass."
+      "description": "Run ordered Markdown phases with fresh agents, named checks and resumable verification."
     }
   ]
 }

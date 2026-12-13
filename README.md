@@ -1,174 +1,150 @@
 # phased
 
-Break a big feature into phase documents, then let Claude implement them **in order, automatically**. Each phase runs in its own fresh subagent (so phase 1's forty file-reads never bloat phase 2's context), and no phase counts as done until your **build + tests actually pass**. Start it, walk away, come back to green.
+Run a feature as a sequence of Markdown phases in Claude Code. Each phase gets a fresh agent. Phased runs the project's checks, saves the results, and advances only after the configured checks pass. Later phases rerun earlier acceptance checks to catch regressions.
 
-## Install
+A phase can pass only the checks you define. Use **named checks** for behavior the existing suite doesn't exercise and **manual criteria** for decisions that need a person.
 
-You need [Claude Code](https://claude.com/claude-code) ≥ 2.1 and `jq` (`brew install jq` / `apt install jq`).
+## Get started
 
-**Option A — try it for one session** (nothing installed):
+Use a recent Claude Code CLI, Python 3.9+ on `PATH` as `python3`, and Bash on macOS, Linux, or WSL. The controller uses the Python standard library and POSIX file locking. No pip packages or jq required. Tested with Claude Code 2.1.321. The task board, nested agents, status line and Workflow tool are optional.
 
-```bash
-git clone https://github.com/RaynLight/phased.git
-claude --plugin-dir /path/to/phased
-```
-
-**Option B — install it properly** (persists across sessions; this repo doubles as its own marketplace):
-
-```bash
-claude plugin marketplace add RaynLight/phased    # or a local path
+```sh
+claude plugin marketplace add RaynLight/phased
 claude plugin install phased@phased
 ```
 
-Then restart your session so the hooks register. Update later with `claude plugin update phased`.
+For a one-session trial, clone this repository and launch `claude --plugin-dir /absolute/path/to/phased` from the project you want to work on. Restart Claude after installing. Check `/hooks` for Phased's start, stop and session hooks.
 
-**Verify it's wired up:**
+Try this sequence in Claude Code:
 
-1. `/phased:status` answers (with "no phased run here" in a fresh project).
-2. `/hooks` lists the phased `SubagentStart` / `SubagentStop` / `Stop` entries.
-3. Optional but recommended: enable the status bar (see [Watching progress](#watching-progress-in-the-tui)) for live workers and per-phase cost.
-
-## Quick start
-
-1. In your project, run `/phased:init my-feature` — creates `phases/phase-01.md` from the template below.
-2. Write one markdown file per phase — `phase-01.md`, `phase-02.md`, … (zero-padded so they sort). Phases run strictly in file order and later phases can build on earlier ones, so each needs a clear **Definition of Done**. Mark batch-shaped phases with an optional `Mode: workflow` line.
-3. Not a Go project? Set your gate first — e.g. `export PHASED_GATE="npm run build && npm test"` (see [Configuring the gate](#configuring-the-gate)).
-4. `/phased:run` — then walk away. Each phase runs in its own fresh agent, the gate blocks anything that doesn't build and pass tests, and the board shows live progress, workers, and cost.
-5. Come back to a ✓-per-phase summary. Interrupted or failed? `/phased:run` again — it resumes where it stopped and retries failed phases.
-
-## How it works
-
-The lead session loops over your phase docs in order. Each phase is handed to a fresh `phase-orchestrator` subagent, and every time that subagent tries to finish, a `SubagentStop` hook runs your build + test gate — **blocking the return until the gate is green**. Progress lives in `.phased/state.json`, written by the hook script, never by the model's self-assessment. Interrupted? `/phased:run` resumes where it left off.
-
-Inside a phase, the orchestrator can deploy its own subagent workers when the work splits into independent pieces. For batch-shaped phases, add a `Mode: workflow` line to the phase doc: the **lead** then runs a true dynamic Workflow over the pieces (the Workflow tool only exists at the lead level — subagents can't host it) and hands the results to the orchestrator, which verifies, integrates, and faces the gate as usual. Either way, `SubagentStart`/`SubagentStop` hooks track the workers in `state.json`, so the status line shows what a phase is working on right now, and the list collapses automatically at each phase boundary.
-
-Who does what:
-
-- **Lead (the director)** — sequences phases, maintains the on-screen board, and carries short cross-phase summaries forward. It never reads your source and never implements — it stays cheap.
-- **`phase-orchestrator` (one per phase, fresh context)** — a full Claude Code agent (inherits your session's model, effort, and entire toolset) that reads its phase doc, implements it, fans out workers when the work splits, and cannot return until the gate is green.
-- **Workers** — disposable subagents or workflow agents, one independent piece each.
-- **`gate.sh` (not an agent)** — deterministic shell run by hooks, and the only writer of phase verdicts. It cannot be talked out of a red build.
-
-Everything on disk lives in `.phased/`: `state.json` (progress — the source of truth), `cost.json` (per-phase `$`, recorded by the statusline), `gate.log` (latest gate output), and `active` (run-in-progress sentinel). Delete the directory for a clean slate.
-
-```mermaid
-flowchart TD
-    A["/phased:run"] --> B["Discover phases/*.md<br/>build state.json + todos"]
-    B --> C["Read state.json cursor"]
-    C --> D{"Phases remaining?"}
-    D -->|no| Z["✅ All phases green — done"]
-    D -->|yes| E["Set phase N = running<br/>spawn phase-orchestrator subagent<br/>(fresh context)"]
-    E --> F["Orchestrator reads phase-N.md"]
-    F --> G{"Phase decomposes into<br/>independent work?"}
-    G -->|yes| H["Fan out to sub-subagents"]
-    G -->|no| I["Implement directly"]
-    H --> J["Run gate: build + tests"]
-    I --> J
-    J --> K["SubagentStop → gate.sh"]
-    K --> L{"Gate green?"}
-    L -->|no| M["attempts++ · block & retry<br/>(halt if attempts ≥ cap)"]
-    M --> F
-    L -->|yes| N["Mark phase passed<br/>advance cursor · tick todo"]
-    N --> O["systemMessage:<br/>Phase N → N+1"]
-    O --> C
+```text
+/phased:plan Add CSV export that quotes commas and preserves column order
+/phased:run --dry-run
+/phased:run --review
 ```
 
-```mermaid
-flowchart LR
-    subgraph Session["Claude Code session"]
-        CMD["/phased:run<br/>(command)"] --> LEAD["Lead agent<br/>(holds summaries)"]
-        LEAD -->|spawns per phase| SUB["phase-orchestrator<br/>subagent (fresh ctx)"]
-        SUB -->|optional fan-out| SS["sub-subagents /<br/>Workflow workers"]
-    end
-    SUB --> HOOK["SubagentStop hook<br/>gate.sh"]
-    SS --> WT["SubagentStart/Stop<br/>worker tracking"]
-    LEAD --> BACK["Stop hook<br/>gate.sh --backstop"]
-    HOOK <--> STATE[".phased/state.json"]
-    WT <--> STATE
-    BACK <--> STATE
-    STATE --> SL["statusline.sh<br/>(TUI bar)"]
-    SL <--> COST[".phased/cost.json<br/>per-phase $"]
-    LEAD --> TODO["Todo checklist<br/>(TUI)"]
-    HOOK --> MSG["systemMessage<br/>(transcript)"]
+The planner drafts editable documents and suggests project commands. Review the generated plan and shell commands before starting a real run. A dry run never runs project checks, dispatches agents, or writes run state.
+
+| Command | Purpose |
+| --- | --- |
+| `/phased:init [feature]` | Scaffold a single phase without overwriting an existing plan. |
+| `/phased:plan <feature>` | Draft phases from project conventions, tests and CI, then validate the plan. |
+| `/phased:run --dry-run` | Preview the order, resolved checks, prior work, and manual criteria. |
+| `/phased:run` | Start a run, retry a halted phase, or continue a paused run. |
+| `/phased:run --resume` | Explicitly reclaim a run left active after the prior session stopped. |
+| `/phased:run --review` | Request a separate read-only integration review on completion. Its findings are advisory. |
+| `/phased:status` | Show phases, attempts, workers, check results, evidence paths and estimated costs if available. |
+| `/phased:pause` | Invalidate the current dispatch. Wait for any outstanding processes to stop before resuming. |
+| `/phased:approve <phase-id>` | Record a human decision for an unchanged, verified phase and continue. |
+
+## Define the checks
+
+At the project root, put the baseline and any named Bash commands in `phased.json`. This example uses a Python project with unittest. Replace the names with tests for your project.
+
+```json
+{
+  "gate": "python3 -B -m unittest discover -s tests",
+  "cap": 6,
+  "timeout": 480,
+  "checks": {
+    "quote-commas": "python3 -B -m unittest tests.test_export.ExportTests.test_quotes_commas",
+    "keep-order": "python3 -B -m unittest tests.test_export.ExportTests.test_column_order"
+  }
+}
 ```
 
-## Phase doc format
-
-Optional: a `Mode: workflow` line right under the title marks the phase as a batch job — the lead runs its independent pieces through a real dynamic Workflow instead of leaving fan-out to the orchestrator.
+Phases are naturally sorted by filename under `phases/*.md`. For example, save this as `phases/phase-01.md`:
 
 ```markdown
-# Phase 1 — <short title>
+---
+id: csv-export
+checks: [quote-commas, keep-order]
+manual: ["Open the sample CSV in a spreadsheet and check the column headings"]
+---
+# Phase 1 — Export the report
 
 ## Goal
-<what this phase delivers, in 1–3 sentences>
-
-## Scope
-- In scope: ...
-- Out of scope: ...
-
-## Steps
-1. ...
-2. ...
+Write the selected report as CSV using the visible column order.
 
 ## Definition of Done
-- [ ] `go build ./...` passes
-- [ ] `go test ./...` passes
-- [ ] <phase-specific acceptance checks>
+- A value containing a comma stays in one field.
+- The exported columns match the selected order.
+- The sample opens correctly in the target spreadsheet.
 ```
 
-## Watching progress in the TUI
+- The header is optional. Plain Markdown remains supported. With no named checks or manual criteria, a green phase means the configured baseline passed. Prose checkboxes are instructions to the agent and are never executed as shell.
+- Use one field per line. IDs and check names match `[A-Za-z0-9][A-Za-z0-9_.-]*`. Omitted IDs default to the filename stem when valid, otherwise a stable filename hash. Use an explicit ID if renaming files. Lists accept inline names or JSON arrays of strings. Unknown or duplicate fields and unresolved checks stop discovery.
+- The baseline resolves from `PHASED_GATE`, then `phased.json`, then the previously saved gate, then `go build ./... && go test ./...`. The resolved command is saved for resume. To change a saved gate, set one explicitly in the project config. Set environment overrides before launching Claude.
+- The lead runs a baseline preflight once per start or resume. An existing failure is reported for repair and doesn't count as a phase attempt. Timeouts and missing infrastructure pause the run. Each official attempt runs the baseline and every distinct named check through the current phase. Checks stop at the first failure. The rest are marked skipped.
+- The default cap is six official attempts per phase. The timeout covers the entire attempt, ranges from 1 to 540 seconds, and leaves time for the hook to save results. Use noninteractive tests. Keep build products in ignored paths. Source changes during a check invalidate its result.
+- If `manual` has entries, passing automation pauses the run for human review. Inspect the evidence, then explicitly approve the phase. Changed source, changed checks, or missing evidence require fresh verification. Human approval is separate from the optional agent review.
 
-Three native surfaces, no custom panel:
+**Only run trusted projects.** The baseline and named commands execute as your user in the project directory. Include `.phased/` in the project's `.gitignore`. Logs and handoffs can include local paths, commands and project output.
 
-1. **Phase board** (primary, in-screen) — `/phased:run` maintains one task per phase and Claude Code renders it as a live checklist: completed phases show their final cost and attempts (`Phase 1: Word counting — $0.08 · 1 attempt`), the running phase shows its mode (`Phase 2/4: Analyzers — fan-out`), future phases queue below. While a phase fans out, the running phase's spinner line carries live progress (`String helpers — ⚙ 2/5 workers done`) and the orchestrator adds one indented `└ ⚙ <worker>` row per live worker (capped at 4 plus a `+k more queued` rollup — the widget truncates past ~5 rows), removing each the moment that worker returns — so the board always shows exactly what's running right now. In-phase activity also appears inline (`⚙ Phase 2 · worker up: general-purpose (2 active)`), and Claude Code's own agents pane (`←`) lists live agents natively. `/phased:status` prints the full dashboard (per-phase cost, attempts, current workers) on demand.
-2. **Status line** (persistent bar) — a one-liner at the bottom of the terminal:
+## Execution and recovery
 
-   ```
-   phased ▓░░░░ 2/5 · API routes · running · ⚙2 general-purpose · $0.31 (run $1.12)
-   ```
+1. The controller claims a session and hands the lead one phase at a time. It supplies the previous handoff and evidence path. The board mirrors state where task tools are available.
+2. The lead launches a fresh `phased:phase-orchestrator`. The start hook binds its agent ID to the active dispatch. The agent implements the phase, runs focused tests, and records changed files, decisions, remaining risks and a summary.
+3. Only that orchestrator's stop event can request verification. An exclusive lock reserves the attempt. The controller releases the lock for the build and checks the reservation again before saving a verdict. Worker activity is stored separately. Other sessions and unidentified stops cannot advance the run.
+4. On a failed check the agent receives a bounded excerpt and can repair the problem. At the cap, the run halts. A lost hook, a timeout, or unavailable evidence cannot produce a pass. Check `/phased:status` and the referenced logs before retrying.
 
-   One `▓` per passed phase. `⚙2 general-purpose` is the phase's live fan-out workers (subagents / Workflow agents) — they appear while running and collapse away when the phase passes. `$0.31 (run $1.12)` is the current phase's spend and the run total so far; each phase's final cost lands in `.phased/cost.json` a tick after its gate passes (the transition message shows an `~` approximation, since the last turn's cost hasn't settled yet at gate time). CLI/terminal only. This is **opt-in**: add to your `settings.json`:
+Run `/phased:run` again after a normal pause or failure. Use `--resume` only after confirming previous work stopped. It replaces the prior dispatch and cannot terminate an existing build or worker. A session ending or an API stop failure pauses active work when Claude delivers the corresponding hook. If you interrupt Claude mid-turn, use `/phased:pause` or reclaim an abandoned run explicitly.
 
-   ```json
-   { "statusLine": { "type": "command", "command": "${CLAUDE_PLUGIN_ROOT}/scripts/statusline.sh" } }
-   ```
+Phased reuses the unchanged verified prefix of a plan. Editing a phase, changing one of its commands or inserting an earlier phase schedules affected work for inspection. The agent checks existing work before editing. A previously completed run is reconsidered when the project fingerprint changes. In Git projects the fingerprint uses HEAD and Git-visible changes within the project. Ignored outputs and nested repository contents are excluded. Outside Git, Phased scans regular files and link targets, excluding common generated directories listed in [snapshot.py](scripts/snapshot.py). Plan documents and configuration are checked separately.
 
-   If `${CLAUDE_PLUGIN_ROOT}` isn't expanded in your settings context, point at the script directly — e.g. `/path/to/phased/scripts/statusline.sh` for a local checkout, or copy `statusline.sh` into `~/.claude/` and reference it there.
-3. **Transition messages** — the gate hook prints one line at each boundary: `✅ Phase 2 (API routes) passed build + tests → next: Phase 3 (Handlers)`.
+### Parallel work
 
-You'll also see each phase's subagent spin up and return its summary, so the sequence visibly advances turn by turn. `/phased:status` prints the full picture on demand.
+For a batch, add the following fields to the phase header and describe each piece, its disjoint files and its tests in the body:
 
-## Configuring the gate
+```text
+mode: workflow
+pieces: [markdown-export, text-export]
+```
 
-Default gate: `go build ./... && go test ./...`. Override precedence:
+The lead uses the bundled [batch workflow](workflows/batch.js) when available. It validates file assignments before launching agents and keeps an explicit outcome for every piece. A missing result requires integration and an explicit resolution in the handoff. The phase still faces its full checks. If pieces share files or workflows are unavailable, the orchestrator can implement them directly. The legacy `Mode: workflow` line under the heading also works. For the strongest completeness check, declare the piece IDs in advance.
 
-1. `PHASED_GATE` environment variable, if set.
-2. `gate` in `.phased/state.json` (seeded at run start; edit it any time).
-3. The Go default.
+### Evidence and costs
 
-Common alternatives:
+```text
+.phased/
+  state.json                              ordered phases, active session, handoffs
+  runs/<run>/<dispatch>/<attempt>/        result.json and one log per executed check
+  runs/<run>/preflight/<id>/              initial project gate log
+  workers/<dispatch>/                     independent worker records
+  cost.json                               optional estimated spend by phase
+```
 
-| Stack  | Gate |
-|--------|------|
-| Node   | `npm run build && npm test` |
-| Python | `ruff check . && pytest -q` |
-| Rust   | `cargo build && cargo test` |
+To enable the optional status line, set the command in Claude Code's settings to the absolute path of the installed script. Keep the Python files beside the wrapper. Replace the sample path and preserve any existing status line configuration you want to keep.
 
-**Retries:** each phase gets `cap` gate attempts (default 6, edit `.phased/state.json`) before the run halts for manual review. The gate's output lands in `.phased/gate.log`.
+```json
+{
+  "statusLine": {
+    "type": "command",
+    "command": "\"/absolute/path/to/phased/scripts/statusline.sh\""
+  }
+}
+```
 
-## Commands
+Only the owning session records cost deltas. A transfer or counter reset keeps the previous estimate and establishes a new baseline. The display uses Claude's sampled session totals, so it may miss spend between updates and does not represent a bill. Cost data is optional and cannot decide a phase.
 
-| Command | What it does |
-|---------|--------------|
-| `/phased:init [feature]` | Scaffold `phases/` with a template phase doc |
-| `/phased:run` | Run (or resume) all phases in order, gated |
-| `/phased:status` | Print per-phase progress |
+## Upgrading from 0.1.0
 
-## Troubleshooting
+Finish or stop active work first. Update the marketplace and plugin, then restart Claude Code.
 
-- **Statusline blank?** Check the script is executable (`chmod +x`), the path in `statusLine` is right, `jq` is installed, and there's a `.phased/state.json` in the project you're sitting in.
-- **No `$` cost in the bar?** Cost tracking is fed by the statusline itself (that's the only place Claude Code exposes live session cost), so it only works with the statusline configured — and appears once the session has spent something.
-- **Gate always failing?** Run the gate command by hand — it's your build/tests failing, not the plugin. Fix the command (`PHASED_GATE` or `gate` in `state.json`) if it's the wrong one for your stack.
-- **Nothing happens on `/phased:run`?** You need a `phases/` directory with `phase-*.md` files — run `/phased:init`.
-- **Hooks not firing?** Restart the session after installing the plugin, and check `/hooks` lists the phased `SubagentStop`/`Stop` entries. The gate also needs `jq` (`brew install jq`).
-- **Want a clean slate?** `rm -rf .phased` and run `/phased:run` again — state and sentinel both live there.
+```sh
+claude plugin marketplace update phased
+claude plugin update phased@phased
+```
+
+Preview with `/phased:run --dry-run`. The first real run backs up the old state as `.phased/legacy-state.json`, retires the old active marker and schedules existing work for verification. Old pass flags have no check evidence, so they cannot establish a new pass. Existing Markdown and saved gate settings are supported. If you previously copied the status line script, switch to the installed wrapper with its sibling Python files.
+
+## Development
+
+Run from a clone of this repository. The suite exercises the scripts in disposable projects without a model call. Node is needed for the two workflow tests, which use stubbed Workflow functions.
+
+```sh
+python3 -B -m unittest discover -s tests -v
+claude plugin validate --strict .
+claude plugin validate --strict commands
+claude plugin validate --strict agents
+```
