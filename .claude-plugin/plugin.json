@@ -1,7 +1,7 @@
 {
   "name": "phased",
-  "version": "0.2.0",
-  "description": "Plan and run dependent changes in fresh Claude Code agents with named acceptance checks, resumable handoffs and per-attempt evidence.",
+  "version": "0.3.0",
+  "description": "Plan and run verified phases in fresh agents. Follow progress, checks and handoffs in a native Claude Code panel.",
   "author": {
     "name": "Rayn Light"
   },

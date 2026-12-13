@@ -3,6 +3,16 @@ on: [push, pull_request]
 permissions:
   contents: read
 jobs:
+  mod:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npx --yes @anthropic-ai/claude-code@2.1.321 plugin validate --strict .
+      - run: npx --yes @anthropic-ai/claude-code@2.1.321 plugin test
   test:
     runs-on: ubuntu-22.04
     timeout-minutes: 10

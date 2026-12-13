@@ -8,7 +8,7 @@
     {
       "name": "phased",
       "source": "./",
-      "description": "Run ordered Markdown phases with fresh agents, named checks and resumable verification."
+      "description": "Run verified Markdown phases with fresh agents and a live Claude Code panel for checks and handoffs."
     }
   ]
 }

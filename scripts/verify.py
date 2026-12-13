@@ -8,6 +8,20 @@ import signal
 import subprocess
 import time
 
+if __package__:
+    from .storage import save
+else:
+    from storage import save
+
+
+def _publish(folder, results):
+    """Display only. Missing progress must never decide a gate."""
+    try:
+        if folder.is_dir():
+            save(folder / "progress.json", {"results": results})
+    except (OSError, ValueError, TypeError):
+        pass
+
 
 def _run(root, command, deadline, log):
     """Stream to disk so write errors are visible and memory use stays bounded."""
@@ -49,14 +63,18 @@ def verify(root: Path, commands: dict[str, str], timeout: int, folder: Path) -> 
 
     folder = root / folder
     deadline = time.monotonic() + timeout
-    report = {"status": "passed", "results": [], "detail": ""}
+    results = [{"name": name, "status": "pending", "exit_code": None, "elapsed_s": 0, "log": ""}
+               for name in commands]
+    report = {"status": "passed", "results": results, "detail": ""}
     evidence = []
-    for index, (name, command) in enumerate(commands.items(), 1):
-        result = {"name": name, "status": "skipped", "exit_code": None, "elapsed_s": 0, "log": ""}
-        report["results"].append(result)
+    started = False
+    for index, result in enumerate(results, 1):
         if report["status"] != "passed":
+            result["status"] = "skipped"
             continue
 
+        name = result["name"]
+        command = commands[name]
         start = time.monotonic()
         try:
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", name) or not command.strip():
@@ -65,8 +83,11 @@ def verify(root: Path, commands: dict[str, str], timeout: int, folder: Path) -> 
             result["log"] = str(path.relative_to(root))
             folder.mkdir(parents=True, exist_ok=True)
             with path.open("x+b") as log:
+                started = True
                 if start >= deadline:
                     raise subprocess.TimeoutExpired("bash", timeout)
+                result["status"] = "running"
+                _publish(folder, results)
                 result["exit_code"] = _run(root, command, deadline, log)
                 log.flush()
                 os.fsync(log.fileno())
@@ -101,4 +122,6 @@ def verify(root: Path, commands: dict[str, str], timeout: int, folder: Path) -> 
             result["status"] = report["status"] = "unavailable"
             report["detail"] = f"{result['name']} ({result['log']}) {exc}"[:4800]
             break
+    if started:
+        _publish(folder, results)
     return report

@@ -14,7 +14,7 @@ Accept only the three flags shown above. Never interpolate user text as a shell 
 
 - For `--dry-run`, run only `cd "${CLAUDE_PROJECT_DIR}" && python3 -B "${CLAUDE_PLUGIN_ROOT}/scripts/phased.py" run --dry-run`. Show order, which prior phases can be reused, effective commands, manual criteria, and gaps. No tasks, agents, tests, or edits. Stop here.
 - Otherwise run `cd "${CLAUDE_PROJECT_DIR}" && python3 -B "${CLAUDE_PLUGIN_ROOT}/scripts/phased.py" run --session "${CLAUDE_SESSION_ID}" --preflight`. Append `--resume` only when the user supplied it to take over a stopped or abandoned run. If a baseline fails, flag the pre-existing error and give it to the first implementer. An unavailable baseline pauses execution.
-- When the controller says `next`, proceed below. Otherwise use the outcome rules at the end. If TaskCreate and TaskUpdate are available, mirror the phases on the task board. Only update IDs you created in this run. The board is optional, and the native agents panel already shows workers.
+- When the controller says `next`, proceed below. Otherwise use the outcome rules at the end. The native Phased mod shows progress automatically. Mention `/phases` once for details, or `/phased:status` on a text-only client. Do not maintain a second task board or repeat routine progress messages.
 
 ## Dispatch one phase
 
@@ -45,5 +45,5 @@ Wait for the actual agent to finish, including any hook-directed retries. A prel
 ## Outcomes
 
 - `wait` means work already exists. Wait for completion and query again, never start another copy. If the hook has stopped without saving a result, pause and show the diagnostic.
-- `paused`, `failed` or `review` means stop. Print the status dashboard and relevant evidence. For review, name the outstanding human criteria and suggest `/phased:approve PHASE_ID`. Never approve on the user's behalf.
-- `complete` means print the dashboard with `python3 -B "${CLAUDE_PLUGIN_ROOT}/scripts/phased.py" status`. Distinguish baseline-only phases from named checks. If the user requested `--review`, first dispatch one read-only `phased:phase-reviewer` for the integrated feature with the phase paths and result files. Report its findings separately. A review cannot set or override a verdict.
+- `paused`, `failed` or `review` means stop. Give the specific blocker and relevant evidence in a couple of lines. For review, name the outstanding human criteria and suggest `/phased:approve PHASE_ID`. Never approve on the user's behalf.
+- `complete` means read the dashboard with `python3 -B "${CLAUDE_PLUGIN_ROOT}/scripts/phased.py" status`. Give a short summary of changes and results. Distinguish baseline-only phases from named checks. Leave detailed paths to /phased:status. If the user requested `--review`, first dispatch one read-only `phased:phase-reviewer` for the integrated feature with the phase paths and result files. Report its findings separately. A review cannot set or override a verdict.

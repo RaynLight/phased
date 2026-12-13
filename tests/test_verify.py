@@ -1,3 +1,4 @@
+import json
 import os
 from pathlib import Path
 import tempfile
@@ -17,6 +18,31 @@ class VerificationTests(unittest.TestCase):
 
     def run_checks(self, commands, timeout=5):
         return verify(self.root, commands, timeout, self.logs)
+
+    def test_live_progress_is_available_to_each_check_and_finishes_with_real_results(self):
+        progress = self.logs / "progress.json"
+        capture = f"cp {progress.relative_to(self.root)}"
+        report = self.run_checks({
+            "baseline": f"{capture} first",
+            "export": f"{capture} second && exit 7",
+            "later": "true",
+        })
+        for name, statuses in [("first", ["running", "pending", "pending"]),
+                               ("second", ["passed", "running", "pending"])]:
+            items = json.loads((self.root / name).read_text())["results"]
+            self.assertEqual([r["name"] for r in items], ["baseline", "export", "later"])
+            self.assertEqual([r["status"] for r in items], statuses)
+        self.assertEqual([r["status"] for r in report["results"]], ["passed", "failed", "skipped"])
+        self.assertEqual(json.loads(progress.read_text()), {"results": report["results"]})
+
+    def test_blocked_progress_publication_does_not_block_checks(self):
+        progress = self.logs / "progress.json"
+        progress.mkdir(parents=True)
+        result = self.run_checks({"baseline": "echo hello", "feature": "true"})
+        self.assertEqual(result["status"], "passed")
+        self.assertEqual([r["exit_code"] for r in result["results"]], [0, 0])
+        self.assertTrue(progress.is_dir())
+        self.assertEqual(list(self.logs.glob(".progress.json.*")), [])
 
     def test_runs_in_order_at_project_root_with_separate_logs(self):
         result = self.run_checks({
@@ -89,12 +115,15 @@ class VerificationTests(unittest.TestCase):
         for commands in ({}, {"baseline": "  "}):
             with self.subTest(commands=commands):
                 self.assertEqual(self.run_checks(commands)["status"], "unavailable")
+                self.assertFalse(self.logs.exists())
 
     def test_never_overwrites_a_previous_attempt(self):
         first = self.run_checks({"baseline": "echo original"})
+        progress = (self.logs / "progress.json").read_bytes()
         again = self.run_checks({"baseline": "echo replacement"})
         self.assertEqual(again["status"], "unavailable")
         self.assertEqual((self.root / first["results"][0]["log"]).read_text(), "original\n")
+        self.assertEqual((self.logs / "progress.json").read_bytes(), progress)
 
     def test_removed_evidence_is_not_a_pass(self):
         result = self.run_checks({
