@@ -11,8 +11,6 @@ claude plugin marketplace add RaynLight/phased
 claude plugin install phased@phased
 ```
 
-Restart Claude Code. Try `/phased:plan Add CSV export`, review the plan and checks, then use `/phased:run`.
-
 ## Commands
 
 | Command | What it does |
